@@ -18,9 +18,11 @@ SUPPORTED_TF = {
     "3m": 180,
     "5m": 300,
 }
+TF_ORDER = ["15s", "30s", "1m", "2m", "3m", "5m"]
 DEFAULT_TF = "1m"
 COOLDOWN_SEC = int(os.environ.get("SIGNAL_COOLDOWN_SEC", "90"))
 MIN_CANDLES = 60
+PAIRS_PER_PAGE = 8
 
 OTC_PAIRS = [
     # Majörler
@@ -54,11 +56,75 @@ def tg_request(method: str, payload: dict) -> dict:
     return r.json()
 
 
-def send_msg(chat_id: int, text: str) -> None:
+def send_msg(chat_id: int, text: str, reply_markup: dict | None = None) -> None:
+    payload = {"chat_id": chat_id, "text": text}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     try:
-        tg_request("sendMessage", {"chat_id": chat_id, "text": text})
+        tg_request("sendMessage", payload)
     except requests.RequestException as exc:
         print("TG send error:", exc)
+
+
+def edit_msg(chat_id: int, message_id: int, text: str, reply_markup: dict | None = None) -> None:
+    payload = {"chat_id": chat_id, "message_id": message_id, "text": text}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        tg_request("editMessageText", payload)
+    except requests.RequestException as exc:
+        print("TG edit error:", exc)
+
+
+def answer_callback(callback_query_id: str, text: str = "") -> None:
+    try:
+        tg_request(
+            "answerCallbackQuery",
+            {"callback_query_id": callback_query_id, "text": text[:180]},
+        )
+    except requests.RequestException as exc:
+        print("TG callback error:", exc)
+
+
+def build_pairs_keyboard(page: int = 0) -> dict:
+    total_pages = max(1, math.ceil(len(OTC_PAIRS) / PAIRS_PER_PAGE))
+    page = max(0, min(page, total_pages - 1))
+    start = page * PAIRS_PER_PAGE
+    chunk = OTC_PAIRS[start : start + PAIRS_PER_PAGE]
+
+    rows = []
+    for i in range(0, len(chunk), 2):
+        row = []
+        for pair in chunk[i : i + 2]:
+            row.append({"text": pair, "callback_data": f"p:{pair}:{page}"})
+        rows.append(row)
+
+    nav = []
+    if page > 0:
+        nav.append({"text": "« Önceki", "callback_data": f"page:{page - 1}"})
+    nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": "noop"})
+    if page < total_pages - 1:
+        nav.append({"text": "Sonraki »", "callback_data": f"page:{page + 1}"})
+    rows.append(nav)
+
+    return {"inline_keyboard": rows}
+
+
+def build_tf_keyboard(pair: str, page: int = 0) -> dict:
+    rows = [
+        [
+            {"text": tf, "callback_data": f"tf:{pair}:{tf}"}
+            for tf in TF_ORDER[:3]
+        ],
+        [
+            {"text": tf, "callback_data": f"tf:{pair}:{tf}"}
+            for tf in TF_ORDER[3:]
+        ],
+        [
+            {"text": "« Paritelere Dön", "callback_data": f"page:{page}"},
+        ],
+    ]
+    return {"inline_keyboard": rows}
 
 
 def ema(values: list[float], period: int) -> list[float]:
@@ -176,9 +242,7 @@ def normalize_pair(raw: str) -> str:
 
 def parse_query(text: str) -> tuple[str, str] | None:
     parts = text.strip().upper().split()
-    if not parts:
-        return None
-    if parts[0].startswith("/"):
+    if not parts or parts[0].startswith("/"):
         return None
 
     pair = normalize_pair(parts[0])
@@ -283,20 +347,68 @@ def main() -> None:
     send_msg(
         ALLOWED_CHAT_ID,
         "🤖 OTC İşlem Sinyal Botu aktif (CANLI-ONLY).\n"
-        "Örnek: EURUSD-OTC 1m  |  GBPJPY-OTC 3m  |  USDTRY-OTC 30s\n"
-        "Süreler: 15s, 30s, 1m, 2m, 3m, 5m (saatlik kapalı)\n"
-        "Komut: /pariteler",
+        "Parite seçmek için aşağıdaki butonları kullanın veya EURUSD-OTC 1m yazın.",
+        reply_markup=build_pairs_keyboard(0),
     )
 
     while True:
         try:
             res = tg_request(
                 "getUpdates",
-                {"timeout": 25, "offset": offset, "allowed_updates": ["message"]},
+                {
+                    "timeout": 25,
+                    "offset": offset,
+                    "allowed_updates": ["message", "callback_query"],
+                },
             )
             backoff = 5
             for upd in res.get("result", []):
                 offset = upd["update_id"] + 1
+
+                cb = upd.get("callback_query")
+                if cb:
+                    msg = cb.get("message") or {}
+                    chat = msg.get("chat") or {}
+                    chat_id = chat.get("id")
+                    message_id = msg.get("message_id")
+                    data = cb.get("data") or ""
+                    if chat_id != ALLOWED_CHAT_ID:
+                        continue
+
+                    if data == "noop":
+                        answer_callback(cb["id"])
+                    elif data.startswith("page:"):
+                        page = int(data.split(":", 1)[1])
+                        answer_callback(cb["id"])
+                        if message_id:
+                            edit_msg(
+                                chat_id,
+                                message_id,
+                                "Döviz OTC Pariteleri (butona basın):",
+                                reply_markup=build_pairs_keyboard(page),
+                            )
+                    elif data.startswith("p:"):
+                        _, pair, page_s = data.split(":", 2)
+                        page = int(page_s)
+                        answer_callback(cb["id"], f"{pair} seçildi")
+                        if message_id:
+                            edit_msg(
+                                chat_id,
+                                message_id,
+                                f"Parite: {pair}\nSüre seçin (saatlik kapalı):",
+                                reply_markup=build_tf_keyboard(pair, page),
+                            )
+                    elif data.startswith("tf:"):
+                        _, pair, tf = data.split(":", 2)
+                        answer_callback(cb["id"], f"{pair} {tf} analiz ediliyor")
+                        result_text = analyze_trade(pair, tf)
+                        send_msg(
+                            chat_id,
+                            result_text,
+                            reply_markup=build_pairs_keyboard(0),
+                        )
+                    continue
+
                 msg = upd.get("message") or {}
                 chat = msg.get("chat") or {}
                 chat_id = chat.get("id")
@@ -306,18 +418,13 @@ def main() -> None:
                     continue
 
                 low = text.lower()
-                if low in {"/start", "/help", "/yardim"}:
+                if low in {"/start", "/help", "/yardim", "/pariteler"}:
                     send_msg(
                         chat_id,
-                        "Parite ve süre yazın (saatlik yok):\n"
-                        "Örnek: EURUSD-OTC 1m\n"
-                        "Süreler: 15s, 30s, 1m, 2m, 3m, 5m\n"
-                        "Parite listesi: /pariteler",
+                        "Döviz OTC Pariteleri (butona basın veya EURUSD-OTC 1m yazın):\n"
+                        "Süreler: 15s, 30s, 1m, 2m, 3m, 5m",
+                        reply_markup=build_pairs_keyboard(0),
                     )
-                    continue
-
-                if low == "/pariteler":
-                    send_msg(chat_id, "Döviz OTC Pariteleri:\n" + ", ".join(OTC_PAIRS))
                     continue
 
                 parsed = parse_query(text)
@@ -332,7 +439,11 @@ def main() -> None:
                     )
                     continue
 
-                send_msg(chat_id, analyze_trade(pair, tf))
+                send_msg(
+                    chat_id,
+                    analyze_trade(pair, tf),
+                    reply_markup=build_pairs_keyboard(0),
+                )
         except Exception as exc:
             print("Loop error:", exc)
             time.sleep(backoff)
