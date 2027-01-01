@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+positions_state.json
+positions_state.json.tmp
