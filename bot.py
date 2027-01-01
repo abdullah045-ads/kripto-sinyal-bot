@@ -7,7 +7,9 @@ import time
 from zoneinfo import ZoneInfo
 import requests
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TELEGRAM_TOKEN = os.environ.get(
+    "TELEGRAM_TOKEN", "9014995941:AAEKy6vOvAPyck1Oomx7I33fNTZaL5x-gSk"
+).strip()
 
 _raw_chat_id = os.environ.get("CHAT_ID", "9286773718").strip()
 ALLOWED_CHAT_ID = int(_raw_chat_id) if _raw_chat_id.lstrip("-").isdigit() else 0
