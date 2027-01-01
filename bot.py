@@ -1,4 +1,4 @@
-import datetime
+ import datetime
 import json
 import math
 import os
@@ -12,7 +12,7 @@ TELEGRAM_TOKEN = os.environ.get(
 ).strip()
 
 _raw_chat_id = os.environ.get("CHAT_ID", "9286773718").strip()
-ALLOWED_CHAT_ID = int(_raw_chat_id) if _raw_chat_id.lstrip("-").isdigit() else 0
+ALLOWED_CHAT_ID = int(_raw_chat_id) if _raw_chat_id.lstrip("-").isdigit() else 9286773718
 
 OKX_BASES = [
     u.strip().rstrip("/")
@@ -22,9 +22,9 @@ OKX_BASES = [
     if u.strip()
 ]
 
-AUTO_QUOTE = os.environ.get("AUTO_QUOTE", "TRY").strip().upper()
-if AUTO_QUOTE not in {"TRY", "USDT"}:
-    AUTO_QUOTE = "TRY"
+AUTO_QUOTE = os.environ.get("AUTO_QUOTE", "USDT").strip().upper()
+if AUTO_QUOTE not in {"USDT", "TRY"}:
+    AUTO_QUOTE = "USDT"
 
 AUTO_TF = os.environ.get("AUTO_TF", "1h").strip().lower()
 if AUTO_TF not in {"1h", "1d"}:
@@ -201,17 +201,17 @@ def format_price(v: float) -> str:
             return f"{v:.4f} TL"
         return f"{v:.6f} TL"
     if v >= 100:
-        return f"{v:,.2f}"
+        return f"{v:,.2f} USDT"
     if v >= 1:
-        return f"{v:.4f}"
-    return f"{v:.6f}"
+        return f"{v:.4f} USDT"
+    return f"{v:.6f} USDT"
 
 
 def normalize_inst_id(raw: str) -> str:
     s = raw.strip().upper().replace("/", "-").replace("_", "-")
     if "-" in s:
         return s
-    for q in ("TRY", "USDT"):
+    for q in ("USDT", "TRY"):
         if s.endswith(q) and len(s) > len(q):
             return f"{s[:-len(q)]}-{q}"
     return f"{s}-{AUTO_QUOTE}"
